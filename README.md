@@ -1,3 +1,5 @@
+Disclaimer: This repository, including readme and synopsis, were written and assembled by Gemini 4 Neon medium in an Antigravity harness, based on my instructions given in a three-day span. Some of the conversations are documented in the example directory. The original version of storymorph was hand-coded by Karsten Theis and is documented on Proteopedia in the jmol/storymorph page.
+
 # Storymorph
 
 **Storymorph** is a Jmol macro suite for creating smooth, chemically sensible conformational morphs between two structures of a macromolecule by combining **rigid-body domain rotation/translation**, **connectivity-preserving anchors**, and **linear interpolation**.
