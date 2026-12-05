@@ -1,0 +1,126 @@
+// Citrate Synthase Open (1CTS) -> Closed (2CTS) Domain Closure Morph
+// Uses StorymorphV2.spt to animate the ~18.2 deg rigid-body hinge rotation of
+// the small domain (residues 275-380) onto the large domain (1-274, 381-437)
+// around the active-site cleft containing Citrate (CIT) and Coenzyme A (COA).
+
+// 1. Load structures (1.1 = 1CTS open form, 2.1 = 2CTS closed form)
+load files "=1cts" "=2cts";
+delete water;
+
+// 2. Load StorymorphV2 macros
+script "StorymorphV2.spt";
+
+// 3. Define structures and Storymorph domains
+//    Note: Residue 32 is Val in 1CTS (7 atoms) and Ala in 2CTS (5 atoms).
+//    Excluding 32.CG1 and 32.CG2 from domain 1 ensures 100% atom-count match
+//    so StorymorphV2 performs full-atom rigid + linear interpolation.
+//    - Domain 1: Large domain (1-274, 381-437), superimposed on its rigid core
+//                (10-274, 381-425 CA; internal RMSD 0.76 A).
+//    - Domain 2: Small domain (275-380), anchored externally at the two hinge
+//                CA atoms (His274 and Pro381) so hinge peptide bonds stay intact
+//                (~1.20-1.37 A at midpoint) during the 18.2 deg closure.
+//    - Domain 3: Bound Citrate (CIT, 13 matched atoms), anchored to active-site
+//                His238 CA so it shifts smoothly (~1.39 A) inside the cleft.
+structures = [{1.1}, {2.1}];
+large_dom = {(1-274 or 381-437) and not (32 and (*.CG1, *.CG2))};
+small_dom = {275-380};
+
+domains = [
+  [large_dom, {(10-274 or 381-425) and *.CA}, {(10-274 or 381-425) and *.CA}],
+  [small_dom, {(274 or 381) and *.CA}, {275-380 and *.CA}],
+  [{CIT}, {238 and *.CA}, {CIT}]
+];
+
+// Timing: [start, end, long_way_flag] (all shortest-path simultaneous motion)
+timing = [[0, 1, 0], [0, 1, 0], [0, 1, 0]];
+
+// 4. Superimpose on the large domain core (domain 1)
+superimpose(structures, domains, 1);
+
+// 5. Anti-flicker rendering & soft matte lighting
+//    - Cylindrical helices (cartoonRockets + rocketBarrels) eliminate flat-ribbon
+//      twisting and carbonyl-normal flickering during coordinate interpolation,
+//      while keeping the rigid-body helix motion crisp and easy to follow.
+//    - High hermiteLevel + antialiasDisplay smooths loops and edges.
+//    - Soft, low-specular lighting prevents distracting highlight flashes.
+set cartoonRockets true;
+set rocketBarrels true;
+set hermiteLevel 6;
+set antialiasDisplay true;
+set ambientPercent 55;
+set diffusePercent 75;
+set specularPercent 10;
+set specularPower 20;
+set zShade true;
+set zShadePower 1;
+background white;
+
+// 6. Visual styling focused on the domain closure
+//    Hide zero-occupancy disordered termini (1-4 and 435-437, REMARK 475 in 1CTS)
+//    so the viewer's eye stays on the biological hinge motion.
+model 0;
+display (1.1 and (5-434 or CIT)) or (2.1 and COA);
+select all;
+wireframe off;
+spacefill off;
+cartoon off;
+
+// Stationary large domain: muted, slightly translucent cool slate backdrop
+select 1.1 and (5-274 or 381-434);
+cartoon on;
+color cartoon translucent 0.35 [x8BA0B8];
+
+// Moving small domain (18.2 deg hinge closure): vivid opaque coral-orange focus
+select 1.1 and 275-380;
+cartoon on;
+color cartoon opaque [xE86F2C];
+
+// Subtle gold accent at the two hinge junctions (274-275 and 380-381)
+select 1.1 and (274-275 or 380-381);
+color cartoon opaque [xE6B800];
+
+// Active-site catalytic His320 (swings from 7.15 A to 3.72 A onto Citrate)
+select 1.1 and 320 and (sidechain or *.CA);
+wireframe 0.16;
+spacefill 20%;
+color cpk;
+
+// Citrate (morphed smoothly from 1CTS to 2CTS)
+select 1.1 and CIT;
+wireframe 0.22;
+spacefill 30%;
+color cpk;
+
+// Coenzyme A from 2CTS (soft translucent teal for closed-state context)
+select 2.1 and COA;
+wireframe 0.14;
+spacefill 20%;
+color translucent 0.3 [x2A9D8F];
+
+// Clean, non-overlapping corner legend instead of crowded 3D cleft labels
+set echo top left;
+font echo 16 sanserif bold;
+color echo [x333333];
+echo "Citrate Synthase: Open (1CTS) -> Closed (2CTS)";
+
+set echo bottom left;
+font echo 13 sanserif;
+color echo [x555555];
+echo "Orange: Small domain (275-380, 18.2 deg) | Slate: Large domain | Teal: CoA (2CTS)";
+
+// Orient camera along the small-domain rotation axis (viewing the active-site
+// cleft in profile) so the 18.2 deg closure sweeps cleanly in the screen plane
+m_small = compare({1.1 and 275-380 and *.CA}.xyz.all, {2.1 and 275-380 and *.CA}.xyz.all);
+q_small = quaternion(@m_small%1);
+ax = q_small % "vector";
+qview = quaternion(ax, {0 0 1});
+center {1.1 and 5-434};
+moveto 0 quaternion @qview;
+rotate y 180;
+zoom {1.1 and 5-434} 0;
+zoom *0.95;
+
+// 7. Run the morph (palindrome: 1CTS open -> 2CTS closed -> 1CTS open)
+morph_palindrome = 1;
+morph_delay = 0.08;
+morph(20, structures, domains, timing);

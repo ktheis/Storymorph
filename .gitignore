@@ -1,0 +1,16 @@
+# Python
+__pycache__/
+*.py[cod]
+
+# Temporary renders, videos, and exported morph frames
+*.jpg
+*.jpeg
+*.png
+*.gif
+*.mp4
+morph*.pdb
+test_bake.pdb
+
+# OS / editor artifacts
+.DS_Store
+Thumbs.db

@@ -1,0 +1,87 @@
+Storymorph Examples — Synopsis
+==============================
+
+This directory contains molecular conformational morphs built with Jmol and
+Storymorph (paired with the full AI-assisted conversation transcripts that
+produced and debugged each script).
+
+Note on running the Storymorph-based scripts:
+  The protein morph scripts load Storymorph via `script "Storymorph.spt"` or
+  `script "StorymorphV2.spt"`. They are compatible with `StorymorphV3.spt`
+  (copy or point `script` to `../StorymorphV3.spt` when running from this
+  directory). `cyclohexane_chair_boat_chair.spt` is completely self-contained.
+
+-------------------------------------------------------------------------------
+1. UvrB P-Loop Peptide Flip (1D9X -> 1D9Z)
+   Script:     uvrb_ploop_morph.spt
+   Transcript: uvrb_ploop_morph.md
+-------------------------------------------------------------------------------
+Animates the ~177 deg peptide-plane flip between Thr43 and Gly44 in the P-loop
+(residues 40-50) of UvrB upon ATP binding (apo 1D9X -> ATP/Mg-bound 1D9Z).
+Demonstrates two key Storymorph techniques:
+  - Atom-level domain partitioning: isolating the 3-atom peptide plane
+    (Thr43.C, Thr43.O, Gly44.N) anchored externally to (Thr43.CA, Gly44.CA) so
+    the peptide rotates rigidly instead of collapsing under linear
+    interpolation.
+  - Quaternion path selection (`flag = 1`): for a near-180 deg rotation, the
+    short path (177.2 deg, flag=0) swings Thr43 O into a 1.82 A steric clash
+    with Thr43 OG1, whereas the opposite path (182.8 deg, flag=1) rotates
+    cleanly with >= 2.74 A clearance.
+The paired transcript also documents building and debugging the local headless
+Jmol MCP server (`jmol_mcp_server.py`) from scratch.
+
+-------------------------------------------------------------------------------
+2. Citrate Synthase Domain Closure (1CTS -> 2CTS)
+   Scripts:    citrate_synthase_morph.spt       (cartoon + active-site detail)
+               citrate_synthase_spacefill.spt   (spacefilling cleft closure)
+   Transcript: citrate_synthase_morph.md
+-------------------------------------------------------------------------------
+Animates the ~18.2 deg rigid-body hinge closure of the small domain (residues
+275-380) onto the large domain (1-274, 381-437) around the active-site cleft
+containing Citrate (CIT) and Coenzyme A (COA).
+Highlights:
+  - Handling a real sequence mismatch (Val32 in 1CTS vs Ala32 in 2CTS) to
+    maintain 100% atom correspondence across the large domain.
+  - External hinge anchoring at His274 CA and Pro381 CA so hinge peptide bonds
+    stay intact (~1.20-1.37 A) at the midpoint.
+  - Camera alignment along the small-domain quaternion rotation axis so the
+    hinge closure sweeps cleanly in the screen plane.
+  - Anti-flicker cartoon rockets (`cartoonRockets` + `rocketBarrels`) and a
+    companion matte spacefilling view showing how closure buries Citrate away
+    from solvent.
+
+-------------------------------------------------------------------------------
+3. Mfd (TRCF) Multi-State Rearrangement (2EYQ -> 6X26 -> 6X2F -> 6X2N)
+   Scripts:    mfd_morph.spt                    (cartoon + dsDNA context)
+               mfd_morph_ca_spacefill.spt       (fast 3x vdW C-alpha spacefill)
+   Transcript: mfd_morph.md
+-------------------------------------------------------------------------------
+Animates the massive multi-domain rearrangement of E. coli Mfd (1,142 residues,
+10 hierarchical rigid domains anchored outward from the stationary D5/TD1 motor
+core) across four experimental structures:
+  - 2EYQ (Closed / autoinhibited apo crystal structure)
+  - 6X26 (L1 ATP initial RNAP/DNA loading cryo-EM state)
+  - 6X2F (L2 ADP wide-open intermediate cryo-EM state)
+  - 6X2N (C1 ATP active DNA-wrapped cryo-EM state)
+A direct 2EYQ -> 6X2N rigid-body morph causes severe steric/topological clashes
+because D1-D3 blocks D4 (RID), the Relay Helix, and D7 from relocating ~57-73 A
+to wrap around DNA. Routing through L1 and wide-open L2 with staggered domain
+timings (`[0, 0.7]`) and opposite-way quaternion paths (`flag = 1`) on RH-N,
+D3, and D1-D2 yields a completely clash-free trajectory (0 inter-domain CA
+clashes < 4.0 A) with intact domain junctions. The companion C-alpha spacefill
+script provides a lightweight coarse-grained version for fast playback.
+
+-------------------------------------------------------------------------------
+4. Cyclohexane Chair -> Boat -> Chair Ring Flip
+   Script:     cyclohexane_chair_boat_chair.spt
+   Transcript: cyclohexane_chair_boat_chair.md
+-------------------------------------------------------------------------------
+A self-contained 41-frame Jmol script animating the ring inversion of
+cyclohexane (Chair 1 -> Half-Chair 1 -> Boat -> Half-Chair 2 -> Chair 2) with
+exact tetrahedral bond lengths (C-C = 1.535 A, C-H = 1.095 A) and cosine
+easing. Hydrogens are color-coded by their Chair 1 position (red = axial ->
+equatorial; blue = equatorial -> axial), with a live distance measurement
+highlighting the 1.83 A flagpole H-H steric clash in the Boat conformation.
+Included alongside the Storymorph protein examples to illustrate a small-ring
+internal-coordinate transition where analytic geometry is preferable to
+rigid-domain superposition.

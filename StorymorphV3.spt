@@ -1,0 +1,782 @@
+// storymorph macros (V3) by Karsten Theis, CC-BY-SA 5/17/2021, 4/10/2025, updated 2026
+// Set up, run, inspect, and bake a morph between two conformations of a molecule
+//   Intermediate conformations are created by a combination of
+//   rigid body transformation and linear interpolation, with anchors placed
+//   to maintain connectivity
+
+/** *********************************************************************
+ * Morph between two structures based on domain and anchor definitions
+ * @param {integer} steps - Number of intermediate conformations
+ * @param {list of atom sets} structures - Selection of first and second structure
+ * @param {list of various} domains - Domain, anchor and superposition selections
+ * @param {list of various} timing - Optional: [start, end, flag] per domain
+ * @param {hash} opts - Optional: {"delay", "palindrome", "easing", "hold_start",
+ *                      "hold_turn", "hold_end", "restore", "skiplinear",
+ *                      "skiprigid", "savefiles", "prefix", "pause"}
+ ********************************************************************* **/
+function morph(steps, structures, domains, timing, opts) {
+  if (!domains) {
+    print "usage: morph(steps, structures, domains, [timing], [opts])"
+    return
+  }
+  if (timing.type == "hash") {
+    opts = timing
+    timing = 0
+  }
+  var norm = normalize_domains(domains)
+  var problem = validate(structures, norm, opts)
+  if (problem) {
+    print problem
+    return
+  }
+  if not (timing) {
+    timing = []
+    for (var n FROM [1, norm.length]) {
+      timing.push([0, 1, 0])
+    }
+  }
+  morph_actual(steps, structures, norm, timing, opts)
+}
+
+/** *********************************************************************
+ * Set coordinates to a single morph frame without playback or restoring
+ * @param {float} progress - Position along morph in [0, 1]
+ * @param {list of atom sets} structures - Selection of first and second structure
+ * @param {list of various} domains - Domain, anchor and superposition selections
+ * @param {list of various} timing - Optional: [start, end, flag] per domain
+ * @param {hash} opts - Optional: {"easing", "skiplinear", "skiprigid"}
+ ********************************************************************* **/
+function morph_frame(progress, structures, domains, timing, opts) {
+  if (!domains) {
+    print "usage: morph_frame(progress, structures, domains, [timing], [opts])"
+    return
+  }
+  if (timing.type == "hash") {
+    opts = timing
+    timing = 0
+  }
+  var norm = normalize_domains(domains)
+  var problem = validate(structures, norm, opts)
+  if (problem) {
+    print problem
+    return
+  }
+  if not (timing) {
+    timing = []
+    for (var n FROM [1, norm.length]) {
+      timing.push([0, 1, 0])
+    }
+  }
+  var o = resolve_opts(opts)
+  var p = apply_easing(progress, o["easing"])
+  var apos1 = []
+  var apos2 = []
+  for (var j FROM [1, norm.length]) {
+    var ansel = (norm[j])[2]
+    apos1.push({@ansel and @{structures[1]}}.xyz)
+    apos2.push({@ansel and @{structures[2]}}.xyz)
+  }
+  for (var j FROM [1, norm.length]) {
+    morph_step(p, norm[j], timing[j], structures, apos1[j], apos2[j], o)
+  }
+}
+
+/** *********************************************************************
+ * Bake morph frames into a single multi-model PDB file
+ * @param {integer} steps - Number of intermediate conformations
+ * @param {list of atom sets} structures - Selection of first and second structure
+ * @param {list of various} domains - Domain, anchor and superposition selections
+ * @param {list of various} timing - Optional: [start, end, flag] per domain
+ * @param {hash} opts - Optional: {"filename", "palindrome", "easing",
+ *                      "skiplinear", "skiprigid"}
+ ********************************************************************* **/
+function morph_bake(steps, structures, domains, timing, opts) {
+  if (!domains) {
+    print "usage: morph_bake(steps, structures, domains, [timing], [opts])"
+    return
+  }
+  if (timing.type == "hash") {
+    opts = timing
+    timing = 0
+  }
+  var norm = normalize_domains(domains)
+  var problem = validate(structures, norm, opts)
+  if (problem) {
+    print problem
+    return
+  }
+  if not (timing) {
+    timing = []
+    for (var n FROM [1, norm.length]) {
+      timing.push([0, 1, 0])
+    }
+  }
+  var o = resolve_opts(opts)
+  var fname = o["filename"]
+  var apos1 = []
+  var apos2 = []
+  for (var j FROM [1, norm.length]) {
+    var ansel = (norm[j])[2]
+    apos1.push({@ansel and @{structures[1]}}.xyz)
+    apos2.push({@ansel and @{structures[2]}}.xyz)
+  }
+  var original = {all}.xyz.all
+  var prev_sel = {selected}
+  var step_list = []
+  for (var s FROM [0, steps]) {
+    step_list.push(s)
+  }
+  if (o["palindrome"]) {
+    for (var s FROM [steps - 1, 1]) {
+      step_list.push(s)
+    }
+  }
+  var out = ""
+  var nl = "\n"
+  var model_num = 0
+  set refreshing false
+  for (var idx FROM [1, step_list.length]) {
+    var step = step_list[idx]
+    {all}.xyz = @original
+    var p = apply_easing(step * (1.0 / steps), o["easing"])
+    for (var j FROM [1, norm.length]) {
+      morph_step(p, norm[j], timing[j], structures, apos1[j], apos2[j], o)
+    }
+    select (@{structures[1]} or @{structures[2]}) and visible
+    var pdb_lines = write("PDB").lines
+    model_num += 1
+    out += "MODEL " + model_num + nl
+    for (var k FROM [1, pdb_lines.length]) {
+      var ln = pdb_lines[k]
+      if (ln.find("ATOM  ") == 1 || ln.find("HETATM") == 1 || ln.find("TER") == 1) {
+        out += ln + nl
+      }
+    }
+    out += "ENDMDL" + nl
+  }
+  out += "END" + nl
+  {all}.xyz = @original
+  select @prev_sel
+  set refreshing true
+  write VAR out @fname
+  print "Baked " + model_num + " frames to " + fname
+}
+
+/** *********************************************************************
+ * Return atom set containing matched atoms from sel1 and sel2
+ * Matches by (chain, resno, atomName) after filtering to primary altloc.
+ * If sel1 and sel2 are each single-chain with different chain IDs,
+ * falls back to matching by (resno, atomName).
+ * @param {atom set} sel1 - Selection in first structure
+ * @param {atom set} sel2 - Selection in second structure
+ * @return {atom set} Combined matched atoms from sel1 and sel2
+ ********************************************************************* **/
+function common_atoms(sel1, sel2) {
+  if (!sel1.length || !sel2.length) {
+    print "usage: common_atoms(sel1, sel2)"
+    return {none}
+  }
+  var a1 = sel1 & {altloc="" or altloc="A"}
+  var a2 = sel2 & {altloc="" or altloc="A"}
+  var fmt = "%c:%r:%a"
+  var c1 = a1.chain.pivot.keys
+  var c2 = a2.chain.pivot.keys
+  if (c1.length == 1 && c2.length == 1 && c1[1] != c2[1]) {
+    fmt = "%r:%a"
+  }
+  var keys1 = a1.label(fmt)
+  var keys2 = a2.label(fmt)
+  var idx1 = a1.atomIndex.all
+  var idx2 = a2.atomIndex.all
+  var map2 = {}
+  for (var i FROM [1, keys2.length]) {
+    map2[keys2[i]] = idx2[i]
+  }
+  var m1 = []
+  var m2 = []
+  for (var i FROM [1, keys1.length]) {
+    var k = keys1[i]
+    var j = map2[k]
+    if (j.type == "integer") {
+      m1.push(idx1[i])
+      m2.push(j)
+    }
+  }
+  if (m1.length == 0) {
+    print "common_atoms: no matching atoms found"
+    return {none}
+  }
+  var skipped1 = a1.length - m1.length
+  var skipped2 = a2.length - m2.length
+  if (skipped1 > 0 || skipped2 > 0) {
+    print "common_atoms: matched " + m1.length + " atoms per structure (skipped " + skipped1 + " in sel1, " + skipped2 + " in sel2)"
+  }
+  return eval("({" + m1.join(" ") + " " + m2.join(" ") + "})")
+}
+
+/** *********************************************************************
+ * Superposition of two structures based on domain selection
+ * @param {list of atom sets} structures - Selection of first and second structure
+ * @param {list of various} domains - Domain, anchor and superposition selections
+ * @param {integer} nr - nr of domain to superimpose (rest of structure gets moved too)
+ ********************************************************************* **/
+function superimpose(structures, domains, nr) {
+  if (!domains.length) {
+    print "usage: superimpose(structures, single_domain) or superimpose(structures, domains, nr)"
+    return
+  }
+  var domain = domains
+  if (nr) {
+    var norm = normalize_domains(domains)
+    var problem = validate(structures, norm)
+    if (problem) {
+      print problem
+      return
+    }
+    domain = (norm[nr])[3]
+  }
+  var sup1 = structures[1] & domain
+  var sup2 = structures[2] & domain
+  if (sup1.length != sup2.length) {
+    print "selections don't match in number of atoms (check altloc or use common_atoms())"
+    return
+  }
+  if (sup1.length < 3) {
+    print "less than 3 atoms in domain"
+    return
+  }
+  compare @{structures[1]} @{structures[2]} ATOMS @{sup1} @{sup2} ROTATE TRANSLATE
+}
+
+/** *********************************************************************
+ * Visualization of structures, domains and anchors for debugging and documenting
+ * @param {list of atom sets} structures - Selection of first and second structure
+ * @param {list of various} domains - Domain, anchor and superposition selections
+ * @param {float} delay_sec - Optional: omitted = interactive pause per domain;
+ *                            0 = static overview (all domains colored, no pause);
+ *                            >0 = step through domains with delay_sec seconds each
+ ********************************************************************* **/
+function show_domains(structures, domains, delay_sec) {
+  if (!domains) {
+    print "usage: show_domains(structures, domains, [delay_sec])"
+    return
+  }
+  var original = {all}.xyz.all
+  var norm = normalize_domains(domains)
+  var problem = validate(structures, norm)
+  if (problem) {
+    print problem
+    return
+  }
+  superimpose(structures, norm, 1)
+  center visible; select @{structures[1]}; translate selected X 50%; center visible
+  var is_static = (delay_sec.type != "string" && delay_sec == 0)
+  var is_timed = (delay_sec.type != "string" && delay_sec > 0)
+  if (is_static) {
+    var palette = ["[x3B82F6]", "[xF97316]", "[x10B981]", "[xEF4444]", "[x8B5CF6]", "[xEAB308]", "[x06B6D4]", "[xEC4899]"]
+    for (var j FROM [1, norm.length]) {
+      var sel = (structures[1] | structures[2]) & (norm[j])[1]
+      var col = palette[((j - 1) % palette.length) + 1]
+      select @{sel}
+      color @col
+      var anch1 = structures[1] & (norm[j])[2]
+      var anch2 = structures[2] & (norm[j])[2]
+      var eid1 = "sm_a1_" + j
+      var eid2 = "sm_a2_" + j
+      set echo ID @eid1 @{anch1}
+      font echo 24
+      color echo yellow
+      echo "⚓"
+      set echo ID @eid2 @{anch2}
+      font echo 24
+      color echo yellow
+      echo "⚓"
+    }
+    select all
+    return
+  }
+  set echo ID 1
+  font echo 100
+  color echo yellow
+  set echo ID 2
+  font echo 100
+  color echo yellow
+  for (var j FROM [1, norm.length]) {
+    var sel = (structures[1] | structures[2]) & (norm[j])[1]
+    select @{sel}
+    var anch1 = structures[1] & (norm[j])[2]
+    var anch2 = structures[2] & (norm[j])[2]
+    set echo ID 1 @{anch1}
+    echo "⚓" // anchor icon
+    set echo ID 2 @{anch2}
+    echo "⚓"
+    dots on
+    if (is_timed) {
+      delay @delay_sec
+    } else {
+      pause
+    }
+    select @{sel}
+    dots off
+  }
+  select all
+  dots off
+  set echo off
+  {all}.xyz = @original
+  center visible
+}
+
+
+function atom_order(sel1, sel2, nr) {
+  if (nr) {
+    var norm = normalize_domains(sel2)
+    var problem = validate(sel1, norm)
+    if (problem) {
+      print problem
+      return 0
+    }
+    var str = sel1
+    var dom = norm[nr]
+    sel1 = str[1] and dom[3]
+    sel2 = str[2] and dom[3]
+  }
+  if (sel1.length != sel2.length) {
+    print "unequal number of atoms, check for altloc or use common_atoms()"
+    print "... pin-pointing offending residues ..."
+    matched_residues(sel1, sel2)
+    return 0
+  }
+  for (var i FROM [1, sel1.length]) {
+    var atom1 = sel1.ident[i]
+    var atom2 = sel2.ident[i]
+    print atom1 + '\tvs.\t' + atom2
+  }
+}
+
+
+function matched_residues(sel1, sel2, nr) {
+  if (nr) {
+    var norm = normalize_domains(sel2)
+    var problem = validate(sel1, norm)
+    if (problem) {
+      print problem
+      return
+    }
+    var str = sel1
+    var dom = norm[nr]
+    sel1 = str[1] and dom[3]
+    sel2 = str[2] and dom[3]
+  }
+  var r_list = (sel1 | sel2).resno.all
+  if (r_list.length == 0) {
+    print "no residues in selection"
+    return
+  }
+  var r_first = r_list.min
+  var r_last = r_first
+  var lastresult = ""
+  for (var i FROM [r_list.min, r_list.max]) {
+    var sresno = {resno=@i}
+    var s1 = sel1 & sresno
+    var s2 = sel2 & sresno
+    var res = ""
+    if (s1.length and s2.length) {
+      if (s1.length == s2.length) {
+        res = "all"
+      } else {
+        res = "some"
+      }
+    }
+    if (res == lastresult) {
+      r_last = 0 + i
+    } else {
+      if (lastresult != "") {
+        if (r_first == r_last) {
+          print " " + r_first + ": " + lastresult
+        } else {
+          print " " + r_first + "-" + r_last + ": " + lastresult
+        }
+      }
+      r_first = 0 + i
+      r_last = 0 + i
+      lastresult = res
+    }
+  }
+  if (lastresult != "") {
+    if (r_first == r_last) {
+      print " " + r_first + ": " + lastresult
+    } else {
+      print " " + r_first + "-" + r_last + ": " + lastresult
+    }
+  }
+}
+
+/** *********************************************************************
+ * Optional example morph (call storymorph_demo() explicitly to run)
+ ********************************************************************* **/
+function storymorph_demo() {
+  load files "=1prw" "=1cll"
+  delete water
+  delete protein and not alpha
+  model 0
+  backbone only
+  backbone 0.2
+  display 4-147
+  color group
+  var demo_structures = [{1.1}, {2.1}]
+  var demo_domains = [
+    [{78-147}, {78-147}, {(78-138)}], // morph 78-147 as unit, use 78-138 for superposition
+    [{4-77}, {78}]                    // morph 4-77 as unit, anchored at 78
+  ]
+  superimpose(demo_structures, demo_domains, 1)
+  center visible
+  morph(5, demo_structures, demo_domains)
+  print "morph(20, structures, domains, {\"easing\": \"cosine\", \"palindrome\": true}) will do a smoother morph"
+}
+
+/** *********************************************************************
+ * Helper functions, not listed when loading the macro
+ ********************************************************************* **/
+
+function normalize_domains(domains) {
+  var out = []
+  for (var j FROM [1, domains.length]) {
+    var d = []
+    var src = domains[j]
+    var sel = src[1]
+    d.push(sel)
+    if (src.length >= 2) {
+      d.push(src[2])
+    } else {
+      d.push(sel)
+    }
+    if (src.length >= 3) {
+      d.push(src[3])
+    } else {
+      d.push(sel)
+    }
+    out.push(d)
+  }
+  return out
+}
+
+function morph_opt(opts, key, global_val, default_val) {
+  if (opts.type == "hash" && opts.keys.find(key) > 0) {
+    return opts[key]
+  }
+  if (global_val.type != "string" || global_val != "") {
+    return global_val
+  }
+  return default_val
+}
+
+function resolve_opts(opts) {
+  var o = {}
+  o["delay"]      = morph_opt(opts, "delay",      morph_delay,      0.05)
+  o["palindrome"] = morph_opt(opts, "palindrome", morph_palindrome, 0)
+  o["easing"]     = morph_opt(opts, "easing",     morph_easing,     "linear")
+  o["hold_start"] = morph_opt(opts, "hold_start", morph_hold_start, 1.0)
+  o["hold_turn"]  = morph_opt(opts, "hold_turn",  morph_hold_turn,  2.0)
+  o["hold_end"]   = morph_opt(opts, "hold_end",   morph_hold_end,   2.0)
+  o["restore"]    = morph_opt(opts, "restore",    morph_restore,    1)
+  o["skiplinear"] = morph_opt(opts, "skiplinear", morph_skiplinear, 0)
+  o["skiprigid"]  = morph_opt(opts, "skiprigid",  morph_skiprigid,  0)
+  o["savefiles"]  = morph_opt(opts, "savefiles",  morph_savefiles,  0)
+  o["prefix"]     = morph_opt(opts, "prefix",     morph_prefix,     "morph")
+  o["pause"]      = morph_opt(opts, "pause",      morph_pause,      -1)
+  o["filename"]   = morph_opt(opts, "filename",   morph_filename,   "morph_trajectory.pdb")
+  return o
+}
+
+function apply_easing(progress, easing) {
+  if (easing == "cosine") {
+    return 0.5 * (1.0 - cos(180.0 * progress))
+  }
+  return progress
+}
+
+function morph_actual(steps, structures, recipe, timing, opts) {
+  var o = resolve_opts(opts)
+  var apos1 = []
+  var apos2 = []
+  var nr1 = structures[1]
+  var nr2 = structures[2]
+  var nr = nr1 & nr2
+  if (nr.length > 0 or nr1.length == 0 or nr2.length == 0) {
+    print "morphed structures should be non-overlapping non-empty sets of atoms, please check"
+    return
+  }
+  for (var j FROM [1, recipe.length]) {
+    var ansel = (recipe[j])[2]
+    apos1.push({@ansel and @{structures[1]}}.xyz)
+    apos2.push({@ansel and @{structures[2]}}.xyz)
+  }
+  // Save coordinates to use in every step of the interpolation
+  var original = {all}.xyz.all
+  var delay_val = o["delay"]
+  var pause_step = o["pause"]
+  var hold_start = o["hold_start"]
+  var hold_turn = o["hold_turn"]
+  var hold_end = o["hold_end"]
+  for (var step FROM [0, steps]) {
+    // Set coordinates back to original values in preparation of calculating next step in the morph
+    {all}.xyz = @original
+    var progress = apply_easing(step * (1.0 / steps), o["easing"])
+    for (var j FROM [1, recipe.length]) {
+      morph_step(progress, recipe[j], timing[j], structures, apos1[j], apos2[j], o)
+    }
+    if (o["savefiles"]) {
+      var fname = o["prefix"] + step + ".pdb"
+      select (@{structures[1]} or @{structures[2]}) and visible
+      write @fname
+    }
+    set refreshing true
+    if (pause_step >= 0 && step == pause_step) {
+      pause
+    }
+    if (delay_val > 0) {
+      delay @delay_val
+    }
+    if (step == 0 && hold_start > 0) {
+      delay @hold_start
+    }
+    set refreshing false
+  }
+  if (o["palindrome"]) {
+    set refreshing true
+    if (hold_turn > 0) {
+      delay @hold_turn
+    }
+    set refreshing false
+    for (var step FROM [steps, 0]) {
+      {all}.xyz = @original
+      var progress = apply_easing(step * (1.0 / steps), o["easing"])
+      for (var j FROM [1, recipe.length]) {
+        morph_step(progress, recipe[j], timing[j], structures, apos1[j], apos2[j], o)
+      }
+      set refreshing true
+      if (delay_val > 0) {
+        delay @delay_val
+      }
+      set refreshing false
+    }
+  }
+
+  set refreshing true
+  if (hold_end > 0) {
+    delay @hold_end
+  }
+  if (o["restore"]) {
+    {all}.xyz = @original
+  }
+}
+
+function morph_step(progress, instructions, timing, structures, apos1, apos2, o) {
+  var flag = timing[3]
+  var p = 0
+  // progress is overall timer from 0 to 1
+  // timing[1] is when to start moving this domain
+  // timing[2] is when to finish moving this domain
+  // p is how far into the morph this domain is
+  if (progress < timing[1]) {
+    p = 0
+  } else if (progress > timing[2]) {
+    p = 1
+  } else {
+    p = (progress - timing[1]) / (timing[2] - timing[1])
+  }
+  // if timing range is outside [0,1], extrapolate using entire time
+  if (timing[1] < 0 or timing[2] > 1) {
+    p = timing[1] + progress * (timing[2] - timing[1])
+  }
+  var s = instructions[1] // domain definition
+  var a = instructions[2] // anchor definition
+  // s1 and s2: selections for the corresponding domains
+  var s1 = @{structures[1]} and @{s}
+  var s2 = @{structures[2]} and @{s}
+  // a1 and a2: anchors for the corresponding domains
+  var a1 = @{structures[1]} and @{a}
+  var a2 = @{structures[2]} and @{a}
+  // Atom sets s1 and s2 will be moved into a common frame on the path from s1 to s2.
+  // Position on the path (closer to s1, closer to s2) is determined by parameter p
+  var is_internal = {@s1 and @a1}.size // whether anchor is within domain or not
+  var sup = instructions[3]
+  var sup1 = @{structures[1]} and @{sup}
+  var sup2 = @{structures[2]} and @{sup}
+  var skiprigid = (o.type == "hash" ? o["skiprigid"] : morph_skiprigid)
+  var skiplinear = (o.type == "hash" ? o["skiplinear"] : morph_skiplinear)
+  if (!skiprigid) {
+    rigid(p, s1, s2, sup1, sup2, apos1, apos2, a1, a2, flag, is_internal)
+  }
+  if (!skiplinear) {
+    if (s1.length == s2.length) {
+      linear(p, s1, s2)
+    } else {
+      linear(p, sup1, sup2)
+    }
+  }
+}
+
+
+function validate(structures, domains, opts) {
+  if (structures[1] & structures[2]) {return "structures not distinct"}
+  if (structures[1].length == 0) {return "model 1 empty"}
+  if (structures[2].length == 0) {return "model 2 empty"}
+  var norm = normalize_domains(domains)
+  var cumulator = {none}
+  for (var j FROM [1, norm.length]) {
+    var domain = norm[j]
+    var sel1 = structures[1] & domain[1]
+    var sel2 = structures[2] & domain[1]
+    if (sel1.length == 0) {return "empty selection model 1 domain " + j}
+    if (sel2.length == 0) {return "empty selection model 2 domain " + j}
+    if (sel1 & cumulator) {return "not distinct from other domains: domain " + j}
+    cumulator |= sel1
+    if (sel1.length != sel2.length) {
+      print "WARNING: domain " + j + " has unequal atom counts (" + sel1.length + " vs " + sel2.length + "); linear interpolation will fall back to superposition atoms only (consider common_atoms())"
+    }
+    var anch1 = structures[1] & domain[2]
+    var anch2 = structures[2] & domain[2]
+    if (anch1.length == 0) {return "empty anchor model 1 domain " + j}
+    if (anch2.length == 0) {return "empty anchor model 2 domain " + j}
+    if (sel1 & anch1) {
+      var len2 = (sel1 & anch1).length
+      if (len2 != anch1.length) {return "anchor has to be in or out of domain " + j}
+    }
+    sel1 = structures[1] & domain[3]
+    sel2 = structures[2] & domain[3]
+    if (sel1.length < 3) {
+      return "need at least 3 atoms for superposition in domain " + j
+    }
+    if (sel1.length != sel2.length) {return "superposition requires matching atoms, domain " + j}
+    if (sel1 & sel2) {return "atoms for superposition have to be distinct, domain " + j}
+  }
+  var o = resolve_opts(opts)
+  if (o["savefiles"]) {
+    print "savefiles is enabled, will save frames to " + o["prefix"] + "<step>.pdb"
+  }
+  if (o["pause"] >= 0) {
+    print "pause is enabled, will pause at frame " + o["pause"]
+  }
+  if (o["skiplinear"]) {
+    print "skiplinear is enabled, no linear interpolation"
+  }
+  if (o["skiprigid"]) {
+    print "skiprigid is enabled, no rigid body fit of domains"
+  }
+}
+
+
+/** ******************************************************************
+ * Linear interpolation of coordinates in the atom sets sel1 and sel2
+ * @param {float} progress - Weight for atoms in selection sel2
+ * @param {atom set} sel1 - First set of atoms
+ * @param {atom set} sel2 - Second related set of atoms
+ ****************************************************************** **/
+function linear(progress, sel1, sel2) {
+  // Copy coordinates to list of points and determine number of points
+  var coord1 = sel1.xyz.all
+  var coord2 = sel2.xyz.all
+  var len1 = coord1.length
+  var len2 = coord2.length
+  if (len1 != len2) {
+    print "************** exiting linear, unmatched atoms ***************"
+    return
+  }
+  for (var i FROM [1, len1]) {
+    // Weighted average of coordinates for equivalent points
+    coord1[i] = (coord2[i] * progress + coord1[i] * (1 - progress))
+  }
+  // Interpolated coordinates are stored in selection sel1 and sel2
+  {@sel1}.xyz = @coord1
+  {@sel2}.xyz = @coord1
+}
+
+
+/** ********************************************************************
+ * Rigid body interpolation of coordinates in the equivalent atom sets sel1 and sel2
+ * @param {float} progress Relative weight of sel2 vs sel1 to choose rotation and translation
+ * @param {atom set} sel1 First set of atoms, will be modified by the function
+ * @param {atom set} sel2 Second related set of atoms, will be modified by the function
+ * @param {atom set} supsel1 First set of atoms used for superposition
+ * @param {atom set} supsel2 Second set of atoms used for superposition
+ * @param {3D position} anch1 Where the anchor was in original structure 1
+ * @param {3D position} anch2 Where the anchor was in original structure 2
+ * @param {atom set} ansel1 Anchor to determine translation of first set
+ * @param {atom set} ansel2 Anchor to determine translation of second set
+ * @param {integer} flag Rotate the long way if 1
+ * @param {integer} is_internal Non-zero if anchor is inside the domain
+ ********************************************************************* **/
+function rigid(progress, sel1, sel2, supsel1, supsel2, anch1, anch2, ansel1, ansel2, flag, is_internal) {
+  // Calculate lowest RMSD superposition of supsel1 and supsel2 as 4x4 matrix
+  var fourbyfour = compare({@supsel1}.xyz.all, {@supsel2}.xyz.all)
+
+  // Extract rotation sel1 -> sel2 and convert into quaternion
+  var total_quat = quaternion(@fourbyfour%1)
+
+  // Rotate in the other direction if flag is set
+  if (flag == 1) {
+    var theta = total_quat %"theta"
+    var ax = total_quat %"vector"
+    total_quat = quaternion(ax, 360 - theta)
+  }
+
+  // Partial rotation for atoms in sel1
+  var quat1 = total_quat * progress
+
+  // Partial rotation for atoms in sel2 in the other direction
+  var quat2 = total_quat * (progress - 1)
+
+  // Work on first set
+  select sel1
+
+  // Rotate the coordinates into common orientation
+  rotateselected @quat1 molecular
+
+  // Calculate and apply translation to match anchor in rotated rigid body
+  var rot = quat1 %"matrix"
+  var anchor_pos = {@ansel1}.xyz    // where the anchor is at the moment
+  var fixed_anchor = anch1 * (1 - progress) + anch2 * progress
+  var transl = {0 0 0}
+  if (is_internal == 0) {
+    var anchor_is = anch1 * !rot    // where the anchor gets rotated to
+    transl = anchor_pos - anchor_is // anchor should move with other domain to maintain connection
+  } else {
+    transl = fixed_anchor - anchor_pos // anchor should not move
+  }
+  translateselected @transl
+
+  // Same steps for second (equivalent) set of atoms
+  select sel2
+  rotateselected @quat2 molecular
+  rot = quat2 %"matrix"
+  anchor_pos = {@ansel2}.xyz
+  if (is_internal == 0) {
+    var anchor_is2 = anch2 * !rot
+    transl = anchor_pos - anchor_is2
+  } else {
+    transl = fixed_anchor - anchor_pos
+  }
+  translateselected @transl
+}
+
+/** *********************************************************************
+ * Messages upon loading
+ ********************************************************************* **/
+
+print "Functions defined in StorymorphV3.spt:"
+print "  morph(steps, structures, domains, [timing], [opts])"
+print "  morph_frame(progress, structures, domains, [timing], [opts])"
+print "  morph_bake(steps, structures, domains, [timing], [opts])"
+print "  common_atoms(sel1, sel2)"
+print "  show_domains(structures, domains, [delay_sec])"
+print "  superimpose(structures, domains, domain_nr)"
+print "  matched_residues(structures, domains, domain_nr)"
+print "  atom_order(structures, domains, domain_nr)"
+print "  storymorph_demo()"
+print "Options hash keys (or matching morph_<key> globals for backward compatibility):"
+print "  delay (0.05), palindrome (0), easing ('linear'|'cosine'), restore (1),"
+print "  hold_start (1.0), hold_turn (2.0), hold_end (2.0), pause (-1),"
+print "  skiplinear (0), skiprigid (0), savefiles (0), prefix ('morph'),"
+print "  filename ('morph_trajectory.pdb', for morph_bake)"
+print "Manual, interactive examples and code examples at https://proteopedia.org/w/Jmol/Storymorph#Worked_examples"

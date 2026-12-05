@@ -1,0 +1,87 @@
+// UvrB P-loop (residues 40-50) morph between 1D9X (apo) and 1D9Z (ATP-bound)
+// Focuses on the ~177 deg peptide flip between Thr43 and Gly44.
+// Uses Storymorph.spt (loaded AFTER structures so its built-in demo does not run).
+
+// 1. Load structures (1.1 = 1D9X apo, 2.1 = 1D9Z ATP-bound)
+load files "=1d9x" "=1d9z";
+delete water;
+
+// 2. Load Storymorph macros
+script "Storymorph.spt";
+
+// 3. Define structures and Storymorph domains
+//    - Domain 1: residues 15-150 excluding the 43-44 peptide plane,
+//                superimposed on 15-150 CA atoms (RMSD ~0.56 A).
+//    - Domain 2: the Thr43-Gly44 peptide plane (43.C, 43.O, 44.N),
+//                anchored to (43.CA, 44.CA) so it rotates cleanly as a rigid
+//                peptide unit instead of collapsing via linear interpolation.
+structures = [{1.1}, {2.1}];
+pep = {(43 and (*.C, *.O)) or (44 and *.N)};
+domains = [
+  [{15-150 and not pep}, {15-150 and *.CA}, {15-150 and *.CA}],
+  [pep, {(43 or 44) and *.CA}, pep]
+];
+
+// Timing: [start, end, long_way_flag]
+// The 43-44 peptide rotates by 177.2 deg (short way, flag=0) or 182.8 deg (long way, flag=1).
+// At midpoint (p=0.5), flag=0 clashes 43.O with Thr43.OG1 (1.82 A), whereas
+// flag=1 rotates cleanly with no steric clashes (closest protein atom 2.74 A, ATP 2.95 A).
+timing = [[0, 1, 0], [0, 1, 1]];
+
+// 4. Superimpose domain 1 (15-150 CA)
+superimpose(structures, domains, 1);
+
+// 5. Visual styling: show model 1.1 protein (clean 1 -> 2 -> 1 loop with no snap
+//    at start/end) plus bound ATP/Mg from model 2.1 for active-site context.
+model 0;
+display (1.1 and 15-150) or (2.1 and (ATP or MG));
+select all;
+wireframe off;
+spacefill off;
+cartoon off;
+
+// Domain 1 context (15-150) as translucent cartoon
+select 1.1 and 15-150;
+cartoon on;
+color cartoon translucent 0.7 [xCCCCCC];
+
+// P-loop (40-50) as crisp sticks
+select 1.1 and 40-50;
+cartoon off;
+wireframe 0.15;
+spacefill 20%;
+color cpk;
+
+// Highlight the Thr43-Gly44 peptide flip unit
+select 1.1 and (pep or ((43 or 44) and *.CA));
+wireframe 0.25;
+spacefill 28%;
+select 1.1 and 43 and *.O;
+color [xFF3333];
+label "Thr43 O";
+select 1.1 and 44 and *.N;
+color [x3399FF];
+label "Gly44 N";
+select 1.1 and ((43 and *.O) or (44 and *.N));
+font label 16 sanserif bold;
+color label white;
+set labelOffset 10 10;
+set labelFront true;
+
+// Show bound ATP and Mg2+ from 1D9Z for active-site context
+select 2.1 and ATP;
+wireframe 0.15;
+spacefill 22%;
+color cpk;
+select 2.1 and MG;
+spacefill 0.6;
+color [x00CC66];
+
+background black;
+center {1.1 and 40-50};
+zoom {(1.1 and 40-50) or (2.1 and ATP)} 0;
+
+// 6. Run the morph (palindrome: apo -> ATP-bound -> apo)
+morph_palindrome = 1;
+morph_delay = 0.08;
+morph(20, structures, domains, timing);

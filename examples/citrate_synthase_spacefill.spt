@@ -1,0 +1,95 @@
+// Citrate Synthase Open (1CTS) -> Closed (2CTS) Spacefilling Morph
+// Uses StorymorphV2.spt to show how the 18.2 deg rigid-body hinge closure of
+// the small domain (275-380, orange) onto the large domain (5-274, 381-434, slate)
+// seals the active-site cleft and buries bound Citrate away from solvent.
+
+// 1. Load structures (1.1 = 1CTS open form, 2.1 = 2CTS closed form)
+load files "=1cts" "=2cts";
+delete water;
+
+// 2. Load StorymorphV2 macros
+script "StorymorphV2.spt";
+
+// 3. Define structures and Storymorph domains
+//    Exclude 32.CG1 and 32.CG2 (Val32 in 1CTS vs Ala32 in 2CTS) for 100% match.
+structures = [{1.1}, {2.1}];
+large_dom = {(1-274 or 381-437) and not (32 and (*.CG1, *.CG2))};
+small_dom = {275-380};
+
+domains = [
+  [large_dom, {(10-274 or 381-425) and *.CA}, {(10-274 or 381-425) and *.CA}],
+  [small_dom, {(274 or 381) and *.CA}, {275-380 and *.CA}],
+  [{CIT}, {238 and *.CA}, {CIT}]
+];
+
+timing = [[0, 1, 0], [0, 1, 0], [0, 1, 0]];
+
+// 4. Superimpose on the large domain core (domain 1)
+superimpose(structures, domains, 1);
+
+// 5. Soft matte spacefilling lighting (zero harsh specular glare)
+set antialiasDisplay true;
+set ambientPercent 50;
+set diffusePercent 80;
+set specularPercent 8;
+set specularPower 15;
+set zShade true;
+set zShadePower 1;
+background white;
+
+// 6. Spacefilling representation of the two domains + bound Citrate
+//    Hide zero-occupancy terminal tails (1-4 and 435-437).
+model 0;
+display 1.1 and (5-434 or CIT);
+select all;
+wireframe off;
+cartoon off;
+spacefill off;
+
+// Large domain (stationary) in matte cool slate
+select 1.1 and (5-274 or 381-434);
+spacefill 100%;
+color [x8CA3BD];
+
+// Small domain (moving 18.2 deg hinge domain) in matte coral-orange
+select 1.1 and 275-380;
+spacefill 100%;
+color [xE86F2C];
+
+// Bound Citrate in high-contrast bright yellow/red so it pops in the open
+// cleft and disappears as the small domain closes over the active site
+select 1.1 and CIT;
+spacefill 100%;
+color cpk;
+select 1.1 and CIT and carbon;
+color [xFFD60A];
+
+// Clean corner title & legend
+set echo top left;
+font echo 16 sanserif bold;
+color echo [x333333];
+echo "Citrate Synthase: Open (1CTS) -> Closed (2CTS)";
+
+set echo bottom left;
+font echo 13 sanserif;
+color echo [x555555];
+echo "Orange: Small domain (275-380)|Slate: Large domain|Yellow/Red: Citrate";
+
+// Orient camera along the small-domain rotation axis, tilted 40 deg to look
+// into the open active-site cleft so Citrate is fully visible in 1CTS and
+// completely buried when the small domain closes in 2CTS
+m_small = compare({1.1 and 275-380 and *.CA}.xyz.all, {2.1 and 275-380 and *.CA}.xyz.all);
+q_small = quaternion(@m_small%1);
+ax = q_small % "vector";
+qview = quaternion(ax, {0 0 1});
+center {1.1 and 5-434};
+moveto 0 quaternion @qview;
+rotate y 180;
+rotate x 40;
+zoom {1.1 and 5-434} 0;
+zoom *0.90;
+
+// 7. Run the morph (palindrome: 1CTS open -> 2CTS closed -> 1CTS open)
+morph_palindrome = 1;
+morph_delay = 0.08;
+morph(20, structures, domains, timing);

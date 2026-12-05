@@ -1,0 +1,194 @@
+// Mfd (TRCF) Closed -> Open -> DNA-Wrapped Conformational Morph
+// Uses StorymorphV2.spt to animate the massive multi-domain rearrangement of
+// E. coli Mfd (residues 6-1147) across four experimental structures:
+//   1.1 = 2EYQ : Apo-Mfd crystal structure (Closed / Autoinhibited; Deaconescu et al., 2006)
+//   2.1 = 6X26 : Mfd-EC L1(ATP) cryo-EM state (Initial RNAP/DNA loading; Kang et al., 2021)
+//   3.1 = 6X2F : Mfd-EC L2(ADP) cryo-EM state (Open / Swung-out intermediate; Kang et al., 2021)
+//   4.1 = 6X2N : Mfd-EC C1(ATP) cryo-EM state (Active / DNA-wrapped; Kang et al., 2021)
+//
+// Why intermediate structures (L1 & L2) are required:
+//   A direct rigid-body morph from Closed (2EYQ) -> Active/Wrapped (6X2N) causes
+//   steric/topological clashes because D1-D3 occupies nearly the same side of D5/D6
+//   in both states (only ~21 A shift), blocking D4(RID), the Relay Helix, and D7
+//   from relocating ~57-73 A to the opposite side and wrapping around DNA.
+//   Routing through L1 (6X26) and the wide-open L2 intermediate (6X2F, where D1-D3
+//   swings ~152 deg / 54 A out of the way and the Relay Helix unfolds/kinks at
+//   residues 561-567) with opposite-way quaternion paths on RH-N, D3, and D1-D2
+//   produces a completely clash-free trajectory (0 inter-domain CA clashes < 4.0 A)
+//   with all domain-junction CA-CA bonds intact (~3.8 A).
+
+// 1. Load structures (load BEFORE StorymorphV2.spt)
+load files "=2eyq" "=6x26" "=6x2f" "=6x2n";
+
+// Keep exact matched Mfd backbone (chain A, res 6-1147: 4,568 atoms in all 4 models)
+// plus the contiguous upstream dsDNA segment from 6X2N (4.1) for topological wrapping context
+delete not ((chain=A and 6-1147 and (*.N, *.CA, *.C, *.O) and (altloc="" or altloc="A")) or (4.1 and dna and ((chain=P and 24-49) or (chain=Q and 14-41))));
+
+// 2. Load StorymorphV2 macros
+script "StorymorphV2.spt";
+
+// 3. Superimpose all four states onto the stationary D5 (TD1) motor core (580-775 CA)
+ref_d5 = {1.1 and chain=A and 580-775 and *.CA};
+compare {2.1} {1.1} ATOMS {2.1 and chain=A and 580-775 and *.CA} @ref_d5 ROTATE TRANSLATE;
+compare {3.1} {1.1} ATOMS {3.1 and chain=A and 580-775 and *.CA} @ref_d5 ROTATE TRANSLATE;
+compare {4.1} {1.1} ATOMS {4.1 and chain=A and 580-775 and *.CA} @ref_d5 ROTATE TRANSLATE;
+
+// 4. Define 10 hierarchical rigid domains anchored outward from D5 (TD1)
+//    C-terminal branch: D5 -> D6(TD2) -> Hook helices -> D7
+//    N-terminal branch: D5 -> RH-C -> RH-N (unfolding hinge) -> D4(RID) -> Linker -> D3 -> D1-D2
+domains = [
+  [{chain=A and 578-780}, {chain=A and 580-775 and *.CA}, {chain=A and 580-775 and *.CA}], // 1: D5 (TD1) core
+  [{chain=A and 781-939}, {chain=A and 780 and *.CA},     {chain=A and 785-935 and *.CA}], // 2: D6 (TD2)
+  [{chain=A and 940-989}, {chain=A and 939 and *.CA},     {chain=A and 940-989 and *.CA}], // 3: Hook helices
+  [{chain=A and 990-1147},{chain=A and 989 and *.CA},     {chain=A and 995-1140 and *.CA}],// 4: D7 (autoinhibitory)
+  [{chain=A and 563-577}, {chain=A and 578 and *.CA},     {chain=A and 563-577 and *.CA}], // 5: Relay Helix C-half
+  [{chain=A and 548-562}, {chain=A and 563 and *.CA},     {chain=A and 548-562 and *.CA}], // 6: Relay Helix N-half
+  [{chain=A and 472-547}, {chain=A and 548 and *.CA},     {chain=A and 475-545 and *.CA}], // 7: D4 (RID)
+  [{chain=A and 451-471}, {chain=A and 472 and *.CA},     {chain=A and 451-471 and *.CA}], // 8: D3-D4 linker
+  [{chain=A and 330-450}, {chain=A and 451 and *.CA},     {chain=A and 335-445 and *.CA}], // 9: D3
+  [{chain=A and 6-329},   {chain=A and 330 and *.CA},     {chain=A and 10-329 and *.CA}]   // 10: D1a-D2-D1b (BHM)
+];
+
+// Stage timings: [start, end, long_way_flag]
+// Stage 1 (2EYQ -> L1 6X26): simultaneous initial engagement & D7 release
+timing_1 = [
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0],
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0]
+];
+
+// Stage 2 (L1 6X26 -> L2 6X2F): clash-free wide-open swing & Relay Helix unfolding
+//   RH-N, D3, and D1-D2 use flag=1 (opposite quaternion path) and D4/Linker/D3/D1-D2
+//   lead over [0, 0.7] so D1-D3 clears D5/D6 while D4 and D7 relocate (0 clashes).
+timing_2 = [
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0],
+  [0,1,1], [0,0.7,0], [0,0.7,0], [0,0.7,1], [0,0.7,1]
+];
+
+// Stage 3 (L2 6X2F -> C1 6X2N): D1-D3 swings back to wrap topologically around DNA (0 clashes)
+timing_3 = [
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0],
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0]
+];
+
+// Exact time-reversed timings for seamless palindrome return (C1 -> L2 -> L1 -> 2EYQ)
+timing_2_rev = [
+  [0,1,0], [0,1,0], [0,1,0], [0,1,0], [0,1,0],
+  [0,1,1], [0.3,1,0], [0.3,1,0], [0.3,1,1], [0.3,1,1]
+];
+
+// 5. Recalculate secondary structure after trimming termini (prevents dangling ribbon splines)
+//    and apply anti-flicker rendering & soft matte lighting
+select chain=A;
+calculate structure;
+set cartoonRockets true;
+set rocketBarrels true;
+set hermiteLevel 6;
+set antialiasDisplay true;
+set ambientPercent 55;
+set diffusePercent 75;
+set specularPercent 10;
+set specularPower 20;
+set zShade true;
+set zShadePower 1;
+background white;
+
+// 6. Visual styling: consistent domain palette across all 4 models
+model 0;
+select all;
+wireframe off;
+spacefill off;
+cartoon off;
+
+select chain=A;
+cartoon on;
+select chain=A and (6-127 or 214-329); color cartoon opaque [x3B82F6];        // D1a/D1b (Cobalt Blue)
+select chain=A and 128-213;            color cartoon opaque [x06B6D4];        // D2 UvrA-binding (Cyan)
+select chain=A and 330-450;            color cartoon opaque [x10B981];        // D3 (Emerald)
+select chain=A and 451-471;            color cartoon opaque [xEAB308];        // D3-D4 linker (Amber)
+select chain=A and 472-547;            color cartoon opaque [xF97316];        // D4 / RID (Orange)
+select chain=A and 548-577;            color cartoon opaque [xEC4899];        // Relay Helix (Magenta)
+select chain=A and 578-780;            color cartoon translucent 0.15 [x64748B];// D5 / TD1 core (Slate)
+select chain=A and 781-989;            color cartoon opaque [x8B5CF6];        // D6 / TD2 + Hook (Violet)
+select chain=A and 990-1147;           color cartoon opaque [xEF4444];        // D7 autoinhibitory (Red)
+
+// Upstream duplex DNA from 6X2N (translucent warm gold backbone + sticks)
+select 4.1 and dna;
+backbone 0.45;
+wireframe 0.10;
+color translucent 0.30 [xD4A017];
+
+// Clean corner title & legend
+set echo top left;
+font echo 16 sanserif bold;
+color echo [x222222];
+echo "Mfd (TRCF): Closed (2EYQ) -> L1 (6X26) -> Open L2 (6X2F) -> Wrapped C1 (6X2N)";
+
+set echo bottom left;
+font echo 12 sanserif;
+color echo [x444444];
+echo "Blue/Cyan: D1/D2 | Green: D3 | Orange: D4(RID) | Magenta: Relay Helix | Slate/Violet: D5/D6 | Red: D7 | Gold: DNA";
+
+// Camera framing: encompass all 4 conformational states comfortably with zero clipping
+display (1.1 and chain=A) or (4.1 and dna);
+center {(1.1 or 3.1 or 4.1) and chain=A};
+zoom {(1.1 or 3.1 or 4.1) and chain=A} 0;
+zoom *0.92;
+
+// 7. Seamless multi-stage Storymorph playback helper (uses StorymorphV2 validate & morph_step)
+function run_mfd_stage(steps, m1, m2, doms, t, show_dna, title_text, hold_end) {
+  var strs = [m1, m2];
+  var problem = validate(strs, doms);
+  if (problem) {
+    print "Validation error: " + problem;
+    return;
+  }
+  var apos1 = [];
+  var apos2 = [];
+  for (var j FROM [1, doms.length]) {
+    var ansel = (doms[j])[2];
+    apos1.push({@ansel and @m1}.xyz);
+    apos2.push({@ansel and @m2}.xyz);
+  }
+  var orig = {all}.xyz.all;
+  set echo top left;
+  echo @title_text;
+  for (var step FROM [0, steps]) {
+    set refreshing false;
+    {all}.xyz = @orig;
+    var progress = step * (1.0 / steps);
+    for (var j FROM [1, doms.length]) {
+      morph_step(progress, doms[j], t[j], strs, apos1[j], apos2[j]);
+    }
+    if (show_dna) {
+      display (@m1 and chain=A) or (4.1 and dna);
+    } else {
+      display (@m1 and chain=A);
+    }
+    set refreshing true;
+    delay @morph_delay;
+  }
+  if (hold_end > 0) {
+    delay @hold_end;
+  }
+  set refreshing false;
+  {all}.xyz = @orig;
+}
+
+// 8. Run the 3-stage morph (Closed 2EYQ -> L1 -> Open L2 -> Wrapped C1) + palindrome return
+morph_delay = 0.06;
+
+// Forward trajectory: Closed -> L1 -> Open L2 -> DNA-Wrapped C1
+run_mfd_stage(14, {1.1}, {2.1}, domains, timing_1, false, "Stage 1/3: Closed (2EYQ) -> L1 Loading (6X26)", 0.8);
+run_mfd_stage(22, {2.1}, {3.1}, domains, timing_2, true,  "Stage 2/3: L1 (6X26) -> Open L2 (6X2F) [D1-D3 swings open, RH unfolds]", 1.2);
+run_mfd_stage(18, {3.1}, {4.1}, domains, timing_3, true,  "Stage 3/3: Open L2 (6X2F) -> Active C1 (6X2N) [DNA wrapping]", 2.0);
+
+// Palindrome return: C1 -> Open L2 -> L1 -> Closed 2EYQ
+run_mfd_stage(18, {4.1}, {3.1}, domains, timing_3,     true,  "Return 1/3: Active C1 (6X2N) -> Open L2 (6X2F)", 0.8);
+run_mfd_stage(22, {3.1}, {2.1}, domains, timing_2_rev, true,  "Return 2/3: Open L2 (6X2F) -> L1 (6X26)", 0.6);
+run_mfd_stage(14, {2.1}, {1.1}, domains, timing_1,     false, "Return 3/3: L1 (6X26) -> Closed (2EYQ)", 1.5);
+
+// Restore clean starting view
+display (1.1 and chain=A);
+set echo top left;
+echo "Mfd (TRCF): Closed (2EYQ) -> L1 (6X26) -> Open L2 (6X2F) -> Wrapped C1 (6X2N)";
+set refreshing true;
