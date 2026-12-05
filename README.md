@@ -1,4 +1,4 @@
-Disclaimer: Files in this repository, including readme and synopsis, were written and assembled by Gemini 4 Neon medium in an Antigravity harness, based on my instructions given in a three-day span of developing and testing the jmol mcp server. Some of the conversations are documented in the example directory. The original version of storymorph was hand-coded by Karsten Theis and is documented on Proteopedia in the jmol/storymorph page.
+Disclaimer: Files in this repository, including readme and synopsis, were written and assembled by Gemini 4 Neon medium in an Antigravity harness, based on my instructions given in a three-day span of developing and testing the jmol mcp server in 2026. Some of the conversations are documented in the example directory. The original version of storymorph was hand-coded by Karsten Theis in 2021 and is documented on Proteopedia in the jmol/storymorph page.
 
 # Storymorph
 
